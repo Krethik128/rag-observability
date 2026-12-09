@@ -1,82 +1,80 @@
-# Recording rules. GENERATED-STYLE, hand-editable.
-# ASSUMPTION (verify against collector :8889/metrics): FastAPI instrumentation emits
-#   http_server_duration_milliseconds_count/_bucket with labels service_name, http_target, http_status_code.
-# For stable semconv switch to http_server_request_duration_seconds_*, label http_response_status_code,
-# SCALE '' and le="15" by search/replace in this file only; alerts and dashboards use the rag:* series.
+# Recording rules. Names verified against the real collector output (stable HTTP semconv:
+#   http_server_request_duration_seconds_*, labels http_route and http_response_status_code, 15s bucket from the API View).
+# Alerts and dashboards use the rag:* series defined here.
 groups:
 - name: rag-sli
   interval: 30s
   rules:
   - record: rag:ask_requests:rate5m
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[5m]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[5m]))
   - record: rag:ask_errors:rate5m
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[5m])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[5m])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[5m])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[5m])))
   - record: rag:ask_error_ratio:rate5m
     expr: rag:ask_errors:rate5m / rag:ask_requests:rate5m
   - record: rag:ask_slow_ratio:rate5m
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[5m])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[5m])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[5m])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[5m])))
   - record: rag:ask_requests:rate30m
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[30m]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[30m]))
   - record: rag:ask_errors:rate30m
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[30m])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[30m])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[30m])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[30m])))
   - record: rag:ask_error_ratio:rate30m
     expr: rag:ask_errors:rate30m / rag:ask_requests:rate30m
   - record: rag:ask_slow_ratio:rate30m
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[30m])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[30m])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[30m])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[30m])))
   - record: rag:ask_requests:rate1h
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[1h]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[1h]))
   - record: rag:ask_errors:rate1h
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[1h])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[1h])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[1h])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[1h])))
   - record: rag:ask_error_ratio:rate1h
     expr: rag:ask_errors:rate1h / rag:ask_requests:rate1h
   - record: rag:ask_slow_ratio:rate1h
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[1h])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[1h])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[1h])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[1h])))
   - record: rag:ask_requests:rate2h
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[2h]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[2h]))
   - record: rag:ask_errors:rate2h
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[2h])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[2h])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[2h])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[2h])))
   - record: rag:ask_error_ratio:rate2h
     expr: rag:ask_errors:rate2h / rag:ask_requests:rate2h
   - record: rag:ask_slow_ratio:rate2h
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[2h])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[2h])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[2h])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[2h])))
   - record: rag:ask_requests:rate6h
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[6h]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[6h]))
   - record: rag:ask_errors:rate6h
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[6h])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[6h])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[6h])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[6h])))
   - record: rag:ask_error_ratio:rate6h
     expr: rag:ask_errors:rate6h / rag:ask_requests:rate6h
   - record: rag:ask_slow_ratio:rate6h
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[6h])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[6h])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[6h])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[6h])))
   - record: rag:ask_requests:rate1d
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[1d]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[1d]))
   - record: rag:ask_errors:rate1d
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[1d])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[1d])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[1d])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[1d])))
   - record: rag:ask_error_ratio:rate1d
     expr: rag:ask_errors:rate1d / rag:ask_requests:rate1d
   - record: rag:ask_slow_ratio:rate1d
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[1d])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[1d])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[1d])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[1d])))
   - record: rag:ask_requests:rate3d
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[3d]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[3d]))
   - record: rag:ask_errors:rate3d
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[3d])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[3d])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[3d])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[3d])))
   - record: rag:ask_error_ratio:rate3d
     expr: rag:ask_errors:rate3d / rag:ask_requests:rate3d
   - record: rag:ask_slow_ratio:rate3d
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[3d])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[3d])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[3d])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[3d])))
   - record: rag:ask_requests:rate30d
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[30d]))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[30d]))
   - record: rag:ask_errors:rate30d
-    expr: sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code=~"5.."}[30d])) or (0 * sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[30d])))
+    expr: sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code=~"5.."}[30d])) or (0 * sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[30d])))
   - record: rag:ask_error_ratio:rate30d
     expr: rag:ask_errors:rate30d / rag:ask_requests:rate30d
   - record: rag:ask_slow_ratio:rate30d
-    expr: 1 - (sum(rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}[30d])) / sum(rate(http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask"}[30d])))
+    expr: 1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}[30d])) / sum(rate(http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask"}[30d])))
   - record: rag:ask_latency_seconds:p50_5m
-    expr: histogram_quantile(0.5, sum by (le) (rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask"}[5m]))) / 1000
+    expr: histogram_quantile(0.5, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask"}[5m])))
   - record: rag:ask_latency_seconds:p95_5m
-    expr: histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask"}[5m]))) / 1000
+    expr: histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask"}[5m])))
   - record: rag:ask_latency_seconds:p99_5m
-    expr: histogram_quantile(0.99, sum by (le) (rate(http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask"}[5m]))) / 1000
+    expr: histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask"}[5m])))
 
 - name: rag-slo-burn
   interval: 30s

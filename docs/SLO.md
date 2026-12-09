@@ -13,8 +13,8 @@ Verify against the collector's `:8889/metrics`, then change only the listed loca
 
 | Purpose | Assumed Prometheus name | Labels used | Where to change |
 |---|---|---|---|
-| /ask HTTP (old semconv) | `http_server_duration_milliseconds_{count,bucket}` | `service_name`, `http_target="/ask"`, `http_status_code` | top of `recording.yml` only (all alerts/dashboards use `rag:ask_*`) |
-| /ask HTTP (stable semconv) | `http_server_request_duration_seconds_*` | `http_route`, `http_response_status_code` | same; also drop `/ 1000` and use `le="15"` |
+| /ask HTTP (old semconv) | `http_server_request_duration_seconds_{count,bucket}` | `service_name`, `http_route="/ask"`, `http_response_status_code` | top of `recording.yml` only (all alerts/dashboards use `rag:ask_*`) |
+| /ask HTTP (stable semconv, verified) | `http_server_request_duration_seconds_*` | `http_route`, `http_response_status_code` | 15s bucket added by an OTel View in rag-api |
 | Queue depth | `rag_queue_depth` | `service_name` | `alerts.yml`, dashboards constant var `m_queue` |
 | Dead-letter depth | `rag_queue_dead_letter_depth` | | `alerts.yml`, var `m_dlq` |
 | Docs processed | `rag_documents_processed_total` | `outcome` | `alerts.yml`, var `m_docs` |
@@ -26,14 +26,14 @@ Verify against the collector's `:8889/metrics`, then change only the listed loca
 | Abstentions | `rag_ask_abstentions_total` | | var `m_abst` |
 | Best distance | `rag_retrieval_best_distance_*` | `le` | var `m_dist` |
 | Watcher | `rag_watcher_events_emitted_total`, `rag_watcher_poll_duration_seconds_*`, `rag_watcher_poll_errors_total` | | vars `m_w_*` |
-| Liveness | `target_info{service_name=...}`, `up{job=~".*otel-collector.*"}` | | `alerts.yml` |
+| Liveness | `target_info{job=...}`, `up{job=~".*otel-collector.*"}` | | `alerts.yml` |
 
 Dashboard variables `m_*` are hidden constants (Dashboard settings, Variables). Also assumed: the collector
 runs the Prometheus exporter with `resource_to_telemetry_conversion` so `service_name` is a label.
 Loki log queries assume the label `service_name`; Tempo queries use TraceQL `resource.service.name`.
 
 Important: neither semconv default histogram has a 15s bucket (old: ... 10000 ms max; stable: ... 10 s max).
-The latency SLI `rag:ask_slow_ratio:*` needs `le="15000"` (or `le="15"`); the rag-api must configure an
+The latency SLI `rag:ask_slow_ratio:*` needs `le="15.0"` (or `le="15.0"`); the rag-api must configure an
 OTel SDK View with explicit bucket boundaries for the HTTP server duration histogram that include 15000 ms.
 Until then the SLI reads 100% slow or undefined and the latency burn alerts will not be meaningful.
 
@@ -86,7 +86,7 @@ First steps: Loki `{service_name="rag-worker"} |= "dead_letter"`; Tempo `{ resou
 No increase of `rag_documents_processed_total` for 10m while `rag_queue_depth > 0`, critical. Worker hung, crashed, or blocked on a dependency. `docker compose ps`, worker logs, Redis connectivity, Ollama embeddings; look for a long-running `worker.process_event` span.
 
 ### Service down
-`RagApiDown`, `RagWorkerDown`, `RagWatcherDown`: `absent_over_time(target_info{service_name="..."}[2m])`, critical. No telemetry from the service. The collector's Prometheus exporter keeps series for its `metric_expiration` (default 5m), so detection can lag; lower it in the collector config for faster alerts. Check `docker compose ps`, service logs, then `OTEL_EXPORTER_OTLP_ENDPOINT` and collector logs.
+`RagApiDown`, `RagWorkerDown`, `RagWatcherDown`: `absent_over_time(target_info{job="..."}[2m])`, critical. No telemetry from the service. The collector's Prometheus exporter keeps series for its `metric_expiration` (default 5m), so detection can lag; lower it in the collector config for faster alerts. Check `docker compose ps`, service logs, then `OTEL_EXPORTER_OTLP_ENDPOINT` and collector logs.
 
 ### RagCollectorDown
 `up{job=~".*otel-collector.*"} == 0` for 2m, critical. Prometheus cannot scrape `otel-collector:8889`; all other metric alerts are blind. Check the container and its exporter config. The Prometheus scrape job name must contain `otel-collector`.

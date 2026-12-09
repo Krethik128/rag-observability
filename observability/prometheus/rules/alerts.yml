@@ -49,7 +49,7 @@ groups:
       description: "Worker is stuck, crashed or blocked on a dependency while events wait in the queue."
       runbook: "docs/SLO.md#ragprocessingstalled: docker compose ps/logs rag-worker, check Redis, Ollama embed latency, look for a hung span in Tempo."
   - alert: RagApiDown
-    expr: absent_over_time(target_info{service_name="rag-api"}[2m])
+    expr: absent_over_time(target_info{job="rag-api"}[2m])
     for: 0m
     labels:
       severity: critical
@@ -58,7 +58,7 @@ groups:
       description: "No telemetry from rag-api for 2m (service down, crash loop, or collector/exporter path broken). Note collector metric_expiration can delay detection."
       runbook: "docs/SLO.md#service-down: docker compose ps, service logs, then collector logs."
   - alert: RagWorkerDown
-    expr: absent_over_time(target_info{service_name="rag-worker"}[2m])
+    expr: absent_over_time(target_info{job="rag-worker"}[2m])
     for: 0m
     labels:
       severity: critical
@@ -67,7 +67,7 @@ groups:
       description: "No telemetry from rag-worker for 2m (service down, crash loop, or collector/exporter path broken). Note collector metric_expiration can delay detection."
       runbook: "docs/SLO.md#service-down: docker compose ps, service logs, then collector logs."
   - alert: RagWatcherDown
-    expr: absent_over_time(target_info{service_name="rag-watcher"}[2m])
+    expr: absent_over_time(target_info{job="rag-watcher"}[2m])
     for: 0m
     labels:
       severity: critical

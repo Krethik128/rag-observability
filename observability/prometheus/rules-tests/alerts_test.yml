@@ -65,15 +65,15 @@ tests:
     interval: 30s
     input_series:
       # 10 req/min total, half 5xx; every request in the 25s bucket (slow: nothing under 15s)
-      - series: 'http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code="200"}'
+      - series: 'http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code="200"}'
         values: '0+5x200'
-      - series: 'http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code="500"}'
+      - series: 'http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code="500"}'
         values: '0+5x200'
-      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}'
         values: '0+0x200'
-      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="30000"}'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="30.0"}'
         values: '0+10x200'
-      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="+Inf"}'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="+Inf"}'
         values: '0+10x200'
     alert_rule_test:
       - eval_time: 12m
@@ -123,11 +123,11 @@ tests:
   - name: healthy ask traffic stays quiet
     interval: 30s
     input_series:
-      - series: 'http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code="200"}'
+      - series: 'http_server_request_duration_seconds_count{service_name="rag-api",http_route="/ask",http_response_status_code="200"}'
         values: '0+10x200'
-      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="15.0"}'
         values: '0+10x200'
-      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="+Inf"}'
+      - series: 'http_server_request_duration_seconds_bucket{service_name="rag-api",http_route="/ask",le="+Inf"}'
         values: '0+10x200'
     alert_rule_test:
       - eval_time: 70m
@@ -143,11 +143,11 @@ tests:
   - name: service down
     interval: 30s
     input_series:
-      - series: 'target_info{service_name="rag-api"}'
+      - series: 'target_info{job="rag-api"}'
         values: '1x200'
-      - series: 'target_info{service_name="rag-worker"}'
+      - series: 'target_info{job="rag-worker"}'
         values: '1x4 _x200'
-      - series: 'target_info{service_name="rag-watcher"}'
+      - series: 'target_info{job="rag-watcher"}'
         values: '1x200'
       - series: 'up{job="otel-collector"}'
         values: '1x4 0x200'
@@ -155,7 +155,7 @@ tests:
       - eval_time: 10m
         alertname: RagWorkerDown
         exp_alerts:
-          - exp_labels: {severity: critical, service_name: rag-worker}
+          - exp_labels: {severity: critical, job: rag-worker}
             exp_annotations:
               summary: "rag-worker is not reporting metrics"
               description: "No telemetry from rag-worker for 2m (service down, crash loop, or collector/exporter path broken). Note collector metric_expiration can delay detection."
