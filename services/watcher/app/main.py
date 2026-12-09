@@ -6,6 +6,9 @@ import time
 
 import redis
 from minio import Minio
+from opentelemetry import propagate
+
+from . import telemetry
 
 SEEN_HASH = "watcher_seen"
 log = logging.getLogger("watcher")
@@ -38,14 +41,36 @@ def poll_once(client, r, bucket, queue):
     events = diff_objects(current, seen)
     for ev in events:
         ev["bucket"] = bucket
-        r.lpush(queue, json.dumps(ev))
-        r.hset(SEEN_HASH, ev["key"], ev["etag"])
-        log.info("emitted %s", ev["key"])
+        # Each emitted event starts its own trace; the worker continues it via "traceparent".
+        with telemetry.state.tracer.start_as_current_span("watcher.emit_event") as span:
+            span.set_attribute("doc.key", ev["key"])
+            span.set_attribute("doc.etag", ev["etag"])
+            carrier = {}
+            propagate.inject(carrier)
+            if "traceparent" in carrier:
+                ev["traceparent"] = carrier["traceparent"]
+            r.lpush(queue, json.dumps(ev))
+            r.hset(SEEN_HASH, ev["key"], ev["etag"])
+            telemetry.state.emitted.add(1)
+            log.info("emitted %s", ev["key"])
     return events
 
 
+def timed_poll(client, r, bucket, queue):
+    """poll_once plus poll duration / error metrics. Errors are counted and logged, not raised."""
+    t0 = time.monotonic()
+    try:
+        return poll_once(client, r, bucket, queue)
+    except Exception as e:
+        telemetry.state.poll_errors.add(1)
+        log.warning("poll failed: %s", e)
+        return []
+    finally:
+        telemetry.state.poll_duration.record(time.monotonic() - t0)
+
+
 def main():
-    logging.basicConfig(level=logging.INFO)
+    telemetry.setup()  # also configures the root logger (JSON to stdout)
     bucket = os.environ.get("MINIO_BUCKET", "documents")
     queue = os.environ.get("EVENT_QUEUE", "doc_events")
     interval = float(os.environ.get("WATCH_INTERVAL_SECONDS", "5"))
@@ -65,10 +90,7 @@ def main():
             log.warning("waiting for minio: %s", e)
             time.sleep(interval)
     while True:
-        try:
-            poll_once(client, r, bucket, queue)
-        except Exception as e:
-            log.warning("poll failed: %s", e)
+        timed_poll(client, r, bucket, queue)
         time.sleep(interval)
 
 
