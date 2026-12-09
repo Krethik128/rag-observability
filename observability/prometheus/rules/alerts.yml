@@ -1,0 +1,129 @@
+# Alert rules (see docs/SLO.md for meaning and first steps). Depend on recording.yml and on raw
+# gauges/counters named in docs/SLO.md "Metric name table".
+groups:
+- name: rag-alerts
+  rules:
+  - alert: RagDeadLetterNotEmpty
+    expr: max(rag_queue_dead_letter_depth) > 0
+    for: 2m
+    labels:
+      severity: critical
+    annotations:
+      summary: "Dead-letter queue has {{ $value }} failed event(s)"
+      description: "Documents failed processing and were parked in the dead-letter queue. Data is not being ingested."
+      runbook: "docs/SLO.md#ragdeadletternotempty: check rag-worker logs in Loki ({service_name=\"rag-worker\"} |= \"dead_letter\"), open an errored trace in Tempo, fix cause, then replay the DLQ."
+  - alert: RagQueueBacklog
+    expr: max(rag_queue_depth) > 20
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: "Ingest queue depth is {{ $value }} for 5m"
+      description: "Events are arriving faster than the worker drains them, or the worker is slow or down."
+      runbook: "docs/SLO.md#ragqueuebacklog: check worker up, embed batch duration (Ingestion dashboard), Ollama CPU saturation; scale workers."
+  - alert: RagAskErrorRateHigh
+    expr: rag:ask_error_ratio:rate5m > 0.05
+    for: 5m
+    labels:
+      severity: critical
+    annotations:
+      summary: "POST /ask 5xx ratio is {{ $value | humanizePercentage }} over 5m"
+      description: "More than 5% of /ask requests fail with 5xx. Burns the availability SLO error budget quickly."
+      runbook: "docs/SLO.md#ragaskerrorratehigh: check rag-api logs, error traces in Tempo, LLM provider errors (llm_request_duration outcome=error), Postgres/Redis health."
+  - alert: RagAskLatencyP95High
+    expr: rag:ask_latency_seconds:p95_5m > 15
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: "POST /ask p95 latency is {{ $value | humanizeDuration }}"
+      description: "p95 of /ask above the 15s SLO threshold for 5m."
+      runbook: "docs/SLO.md#ragasklatencyp95high: compare llm.chat vs llm.embed span time in a slow trace; check Ollama CPU, model size, or provider latency."
+  - alert: RagProcessingStalled
+    expr: (sum(increase(rag_documents_processed_total[10m])) or vector(0)) == 0 and max(rag_queue_depth) > 0
+    for: 10m
+    labels:
+      severity: critical
+    annotations:
+      summary: "Queue has items but no documents were processed for 10m"
+      description: "Worker is stuck, crashed or blocked on a dependency while events wait in the queue."
+      runbook: "docs/SLO.md#ragprocessingstalled: docker compose ps/logs rag-worker, check Redis, Ollama embed latency, look for a hung span in Tempo."
+  - alert: RagApiDown
+    expr: absent_over_time(target_info{service_name="rag-api"}[2m])
+    for: 0m
+    labels:
+      severity: critical
+    annotations:
+      summary: "rag-api is not reporting metrics"
+      description: "No telemetry from rag-api for 2m (service down, crash loop, or collector/exporter path broken). Note collector metric_expiration can delay detection."
+      runbook: "docs/SLO.md#service-down: docker compose ps, service logs, then collector logs."
+  - alert: RagWorkerDown
+    expr: absent_over_time(target_info{service_name="rag-worker"}[2m])
+    for: 0m
+    labels:
+      severity: critical
+    annotations:
+      summary: "rag-worker is not reporting metrics"
+      description: "No telemetry from rag-worker for 2m (service down, crash loop, or collector/exporter path broken). Note collector metric_expiration can delay detection."
+      runbook: "docs/SLO.md#service-down: docker compose ps, service logs, then collector logs."
+  - alert: RagWatcherDown
+    expr: absent_over_time(target_info{service_name="rag-watcher"}[2m])
+    for: 0m
+    labels:
+      severity: critical
+    annotations:
+      summary: "rag-watcher is not reporting metrics"
+      description: "No telemetry from rag-watcher for 2m (service down, crash loop, or collector/exporter path broken). Note collector metric_expiration can delay detection."
+      runbook: "docs/SLO.md#service-down: docker compose ps, service logs, then collector logs."
+  - alert: RagCollectorDown
+    expr: up{job=~".*otel-collector.*"} == 0
+    for: 2m
+    labels:
+      severity: critical
+    annotations:
+      summary: "Prometheus cannot scrape the OTel collector"
+      description: "All service metrics are stale; other alerts may be blind."
+      runbook: "docs/SLO.md#ragcollectordown: check otel-collector container and :8889."
+
+- name: rag-slo-burn-alerts
+  rules:
+  - alert: RagSloAvailabilityFastBurn
+    expr: rag:slo_availability_burn:rate1h > 14.4 and rag:slo_availability_burn:rate5m > 14.4
+    for: 2m
+    labels:
+      severity: critical
+      slo: availability
+    annotations:
+      summary: "availability SLO burning 14.4x budget (99% of /ask non-5xx)"
+      description: "Burn rate over 1h and 5m both above 14.4x. At this pace the 30d error budget is exhausted in ~2 days."
+      runbook: "docs/SLO.md#burn-rate-alerts: identify the failing/slow requests (Tempo), roll back recent change, see Availability first steps."
+  - alert: RagSloAvailabilitySlowBurn
+    expr: rag:slo_availability_burn:rate6h > 6 and rag:slo_availability_burn:rate30m > 6
+    for: 15m
+    labels:
+      severity: warning
+      slo: availability
+    annotations:
+      summary: "availability SLO burning 6x budget (99% of /ask non-5xx)"
+      description: "Burn rate over 6h and 30m both above 6x. At this pace the 30d error budget is exhausted in ~5 days."
+      runbook: "docs/SLO.md#burn-rate-alerts: identify the failing/slow requests (Tempo), roll back recent change, see Availability first steps."
+  - alert: RagSloLatencyFastBurn
+    expr: rag:slo_latency_burn:rate1h > 14.4 and rag:slo_latency_burn:rate5m > 14.4
+    for: 2m
+    labels:
+      severity: critical
+      slo: latency
+    annotations:
+      summary: "latency SLO burning 14.4x budget (95% of /ask under 15s)"
+      description: "Burn rate over 1h and 5m both above 14.4x. At this pace the 30d error budget is exhausted in ~2 days."
+      runbook: "docs/SLO.md#burn-rate-alerts: identify the failing/slow requests (Tempo), roll back recent change, see Latency first steps."
+  - alert: RagSloLatencySlowBurn
+    expr: rag:slo_latency_burn:rate6h > 6 and rag:slo_latency_burn:rate30m > 6
+    for: 15m
+    labels:
+      severity: warning
+      slo: latency
+    annotations:
+      summary: "latency SLO burning 6x budget (95% of /ask under 15s)"
+      description: "Burn rate over 6h and 30m both above 6x. At this pace the 30d error budget is exhausted in ~5 days."
+      runbook: "docs/SLO.md#burn-rate-alerts: identify the failing/slow requests (Tempo), roll back recent change, see Latency first steps."
