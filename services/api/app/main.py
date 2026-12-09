@@ -4,8 +4,10 @@ import posixpath
 import httpx
 from fastapi import FastAPI, File, HTTPException, UploadFile
 
-from . import db, llm, retrieval, storage
+from . import db, llm, retrieval, storage, telemetry
 from .schemas import AskRequest, AskResponse, Citation
+
+telemetry.setup()  # before the app is created so FastAPI instrumentation applies
 
 log = logging.getLogger("api")
 app = FastAPI(title="Document Intelligence API")
@@ -47,6 +49,7 @@ def ask(req: AskRequest):
         provider = llm.resolve_provider(req.provider)  # fail fast, before any embedding work
         chunks = retrieval.retrieve(req.question, req.top_k)
         if not chunks:
+            telemetry.I.abstentions.add(1)
             return AskResponse(answer=NO_CONTEXT, citations=[])
         answer = llm.chat(llm.build_messages(req.question, chunks), provider)
     except llm.ProviderUnavailable as e:

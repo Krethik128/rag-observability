@@ -4,8 +4,12 @@ Embeddings always stay on Ollama (see retrieval.py): Claude has no embeddings en
 keeping one embedding space means switching the answering model never requires re-indexing.
 """
 import os
+import time
 
 import httpx
+from opentelemetry.trace import Status, StatusCode
+
+from . import telemetry
 
 PROVIDERS = ("ollama", "claude")
 
@@ -68,17 +72,49 @@ def chat(messages: list[dict], provider: str | None = None) -> str:
     return _chat_claude(messages) if provider == "claude" else _chat_ollama(messages)
 
 
+def _observed(provider: str, model: str, call):
+    """Run `call() -> (result, input_tokens, output_tokens)` inside an `llm.chat` span, recording metrics."""
+    start = time.perf_counter()
+    with telemetry.tracer().start_as_current_span("llm.chat") as span:
+        span.set_attribute("gen_ai.system", "anthropic" if provider == "claude" else "ollama")
+        span.set_attribute("gen_ai.request.model", model)
+        span.set_attribute("gen_ai.operation.name", "chat")
+        try:
+            result, tin, tout = call()
+        except Exception as e:
+            span.record_exception(e)
+            span.set_status(Status(StatusCode.ERROR, str(e)))
+            telemetry.record_llm(provider, model, "chat", "error", time.perf_counter() - start)
+            raise
+        span.set_attribute("gen_ai.usage.input_tokens", tin)
+        span.set_attribute("gen_ai.usage.output_tokens", tout)
+        telemetry.record_llm(provider, model, "chat", "ok", time.perf_counter() - start, tin, tout)
+        return result
+
+
 def _chat_ollama(messages: list[dict]) -> str:
-    r = httpx.post(
-        f"{os.environ.get('OLLAMA_URL', 'http://ollama:11434')}/api/chat",
-        json={"model": os.environ.get("LLM_MODEL", "llama3.2"), "messages": messages, "stream": False},
-        timeout=300,
-    )
-    r.raise_for_status()
-    return r.json()["message"]["content"]
+    model = os.environ.get("LLM_MODEL", "llama3.2")
+
+    def call():
+        r = httpx.post(
+            f"{os.environ.get('OLLAMA_URL', 'http://ollama:11434')}/api/chat",
+            json={"model": model, "messages": messages, "stream": False},
+            timeout=300,
+        )
+        r.raise_for_status()
+        body = r.json()
+        tin, tout = telemetry.ollama_tokens(body)
+        return body["message"]["content"], tin, tout
+
+    return _observed("ollama", model, call)
 
 
 def _chat_claude(messages: list[dict]) -> str:
+    model = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
+    return _observed("claude", model, lambda: _claude_call(messages, model))
+
+
+def _claude_call(messages: list[dict], model: str):
     import anthropic
 
     system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
@@ -86,7 +122,7 @@ def _chat_claude(messages: list[dict]) -> str:
     client = anthropic.Anthropic(timeout=120, max_retries=2)  # key from ANTHROPIC_API_KEY
     try:
         resp = client.messages.create(
-            model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
+            model=model,
             max_tokens=4096,
             system=system,
             messages=convo,
@@ -104,5 +140,8 @@ def _chat_claude(messages: list[dict]) -> str:
     except anthropic.APIStatusError as e:
         raise LLMError(f"Claude API error ({e.status_code}): {e.message}") from e
     if resp.stop_reason == "refusal":
-        return "The model declined to answer this request."
-    return "".join(b.text for b in resp.content if b.type == "text").strip()
+        text = "The model declined to answer this request."
+    else:
+        text = "".join(b.text for b in resp.content if b.type == "text").strip()
+    tin, tout = telemetry.claude_tokens(getattr(resp, "usage", None))
+    return text, tin, tout
