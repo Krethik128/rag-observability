@@ -1,0 +1,76 @@
+x-env: &env
+  env_file: .env
+
+services:
+  # S3-compatible object store. The service keeps the name `minio` (and the MINIO_* variables) so
+  # that swapping the implementation never touches the app services. Default: SeaweedFS, with S3
+  # credentials enforced from MINIO_ACCESS_KEY / MINIO_SECRET_KEY. For MinIO instead, add
+  # `-f docker-compose.minio.yml`.
+  minio:
+    image: chrislusf/seaweedfs:latest
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        cat > /tmp/s3.json <<EOF
+        {"identities":[{"name":"app","credentials":[{"accessKey":"$${MINIO_ACCESS_KEY}","secretKey":"$${MINIO_SECRET_KEY}"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+        EOF
+        chmod 644 /tmp/s3.json
+        exec /entrypoint.sh server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=9000 -s3.config=/tmp/s3.json
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+    ports: ["9000:9000"]
+    volumes: [minio_data:/data]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: docs
+    ports: ["5432:5432"]
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d docs"]
+      interval: 5s
+      retries: 10
+
+  ollama:
+    image: ollama/ollama
+    ports: ["11434:11434"]
+    volumes: [ollama_data:/root/.ollama]
+
+  ollama-init:
+    image: ollama/ollama
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "ollama pull ${EMBED_MODEL:-nomic-embed-text} && ollama pull ${LLM_MODEL:-llama3.2}"]
+    restart: "no"
+
+  watcher:
+    build: ./services/watcher
+    <<: *env
+    depends_on: [minio, redis]
+
+  worker:
+    build: ./services/worker
+    <<: *env
+    depends_on: [minio, redis, postgres, ollama]
+
+  api:
+    build: ./services/api
+    <<: *env
+    ports: ["8000:8000"]
+    depends_on: [minio, postgres, ollama]
+
+volumes:
+  minio_data:
+  pg_data:
+  ollama_data:
