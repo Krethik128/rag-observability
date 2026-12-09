@@ -1,0 +1,173 @@
+# Run: docker run --rm --entrypoint promtool -v $PWD:/p:ro prom/prometheus test rules /p/rules-tests/alerts_test.yml
+rule_files:
+  - ../rules/recording.yml
+  - ../rules/alerts.yml
+evaluation_interval: 30s
+
+tests:
+  - name: dead letter, backlog and stalled processing
+    interval: 30s
+    input_series:
+      - series: 'rag_queue_dead_letter_depth{service_name="rag-worker"}'
+        values: '0x4 2+0x30'
+      - series: 'rag_queue_depth{service_name="rag-worker"}'
+        values: '30+0x60'
+      - series: 'rag_documents_processed_total{service_name="rag-worker",outcome="ready"}'
+        values: '5+0x60'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RagDeadLetterNotEmpty
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: RagDeadLetterNotEmpty
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Dead-letter queue has 2 failed event(s)"
+              description: "Documents failed processing and were parked in the dead-letter queue. Data is not being ingested."
+              runbook: 'docs/SLO.md#ragdeadletternotempty: check rag-worker logs in Loki ({service_name="rag-worker"} |= "dead_letter"), open an errored trace in Tempo, fix cause, then replay the DLQ.'
+      - eval_time: 4m
+        alertname: RagQueueBacklog
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: RagQueueBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Ingest queue depth is 30 for 5m"
+              description: "Events are arriving faster than the worker drains them, or the worker is slow or down."
+              runbook: "docs/SLO.md#ragqueuebacklog: check worker up, embed batch duration (Ingestion dashboard), Ollama CPU saturation; scale workers."
+      - eval_time: 9m
+        alertname: RagProcessingStalled
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: RagProcessingStalled
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Queue has items but no documents were processed for 10m"
+              description: "Worker is stuck, crashed or blocked on a dependency while events wait in the queue."
+              runbook: "docs/SLO.md#ragprocessingstalled: docker compose ps/logs rag-worker, check Redis, Ollama embed latency, look for a hung span in Tempo."
+
+  - name: processing healthy does not stall
+    interval: 30s
+    input_series:
+      - series: 'rag_queue_depth{service_name="rag-worker"}'
+        values: '5+0x60'
+      - series: 'rag_documents_processed_total{service_name="rag-worker",outcome="ready"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: RagProcessingStalled
+        exp_alerts: []
+
+  - name: ask error rate 50 percent and slow requests
+    interval: 30s
+    input_series:
+      # 10 req/min total, half 5xx; every request in the 25s bucket (slow: nothing under 15s)
+      - series: 'http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code="200"}'
+        values: '0+5x200'
+      - series: 'http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code="500"}'
+        values: '0+5x200'
+      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}'
+        values: '0+0x200'
+      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="30000"}'
+        values: '0+10x200'
+      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="+Inf"}'
+        values: '0+10x200'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: RagAskErrorRateHigh
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "POST /ask 5xx ratio is 50% over 5m"
+              description: "More than 5% of /ask requests fail with 5xx. Burns the availability SLO error budget quickly."
+              runbook: "docs/SLO.md#ragaskerrorratehigh: check rag-api logs, error traces in Tempo, LLM provider errors (llm_request_duration outcome=error), Postgres/Redis health."
+      - eval_time: 12m
+        alertname: RagAskLatencyP95High
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "POST /ask p95 latency is 29.25s"
+              description: "p95 of /ask above the 15s SLO threshold for 5m."
+              runbook: "docs/SLO.md#ragasklatencyp95high: compare llm.chat vs llm.embed span time in a slow trace; check Ollama CPU, model size, or provider latency."
+      - eval_time: 70m
+        alertname: RagSloAvailabilityFastBurn
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: availability}
+            exp_annotations:
+              summary: "availability SLO burning 14.4x budget (99% of /ask non-5xx)"
+              description: "Burn rate over 1h and 5m both above 14.4x. At this pace the 30d error budget is exhausted in ~2 days."
+              runbook: "docs/SLO.md#burn-rate-alerts: identify the failing/slow requests (Tempo), roll back recent change, see Availability first steps."
+      - eval_time: 70m
+        alertname: RagSloLatencyFastBurn
+        exp_alerts:
+          - exp_labels: {severity: critical, slo: latency}
+            exp_annotations:
+              summary: "latency SLO burning 14.4x budget (95% of /ask under 15s)"
+              description: "Burn rate over 1h and 5m both above 14.4x. At this pace the 30d error budget is exhausted in ~2 days."
+              runbook: "docs/SLO.md#burn-rate-alerts: identify the failing/slow requests (Tempo), roll back recent change, see Latency first steps."
+    promql_expr_test:
+      - expr: rag:ask_error_ratio:rate5m
+        eval_time: 12m
+        exp_samples:
+          - labels: 'rag:ask_error_ratio:rate5m'
+            value: 0.5
+      - expr: rag:slo_availability_burn:rate5m
+        eval_time: 12m
+        exp_samples:
+          - labels: 'rag:slo_availability_burn:rate5m'
+            value: 50
+
+  - name: healthy ask traffic stays quiet
+    interval: 30s
+    input_series:
+      - series: 'http_server_duration_milliseconds_count{service_name="rag-api",http_target="/ask",http_status_code="200"}'
+        values: '0+10x200'
+      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="15000"}'
+        values: '0+10x200'
+      - series: 'http_server_duration_milliseconds_bucket{service_name="rag-api",http_target="/ask",le="+Inf"}'
+        values: '0+10x200'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: RagAskErrorRateHigh
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: RagSloAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: RagSloLatencyFastBurn
+        exp_alerts: []
+
+  - name: service down
+    interval: 30s
+    input_series:
+      - series: 'target_info{service_name="rag-api"}'
+        values: '1x200'
+      - series: 'target_info{service_name="rag-worker"}'
+        values: '1x4 _x200'
+      - series: 'target_info{service_name="rag-watcher"}'
+        values: '1x200'
+      - series: 'up{job="otel-collector"}'
+        values: '1x4 0x200'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RagWorkerDown
+        exp_alerts:
+          - exp_labels: {severity: critical, service_name: rag-worker}
+            exp_annotations:
+              summary: "rag-worker is not reporting metrics"
+              description: "No telemetry from rag-worker for 2m (service down, crash loop, or collector/exporter path broken). Note collector metric_expiration can delay detection."
+              runbook: "docs/SLO.md#service-down: docker compose ps, service logs, then collector logs."
+      - eval_time: 10m
+        alertname: RagApiDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RagCollectorDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: otel-collector}
+            exp_annotations:
+              summary: "Prometheus cannot scrape the OTel collector"
+              description: "All service metrics are stale; other alerts may be blind."
+              runbook: "docs/SLO.md#ragcollectordown: check otel-collector container and :8889."

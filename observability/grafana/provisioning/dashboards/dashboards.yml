@@ -1,0 +1,17 @@
+# Grafana dashboard file provider.
+# The compose author must mount (read-only):
+#   ./observability/grafana/dashboards  ->  /var/lib/grafana/dashboards
+#   ./observability/grafana/provisioning/dashboards -> /etc/grafana/provisioning/dashboards
+# Dashboards use datasource variables (ds_prom/ds_loki/ds_tempo) selected by type, so no datasource uid is hardcoded.
+apiVersion: 1
+providers:
+  - name: rag
+    orgId: 1
+    folder: RAG
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false
