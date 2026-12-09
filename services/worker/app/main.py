@@ -5,8 +5,9 @@ import time
 
 import redis
 from minio import Minio
+from opentelemetry import propagate
 
-from . import db
+from . import db, telemetry
 from .chunking import chunk_pages
 from .embeddings import embed
 from .parsing import extract_pages
@@ -40,7 +41,30 @@ def download(storage, bucket: str, key: str) -> bytes:
 
 
 def process_event(event: dict, conn, storage, cfg: Config, embed_fn=None) -> str:
-    """Process one event. Returns 'skipped' or 'ready'. Raises on failure (after marking failed)."""
+    """Process one event. Returns 'skipped' or 'ready'. Raises on failure (after marking failed).
+
+    Runs as a child of the watcher's span when the event carries a W3C "traceparent"."""
+    ctx = propagate.extract({"traceparent": event["traceparent"]}) if event.get("traceparent") else None
+    st = telemetry.state
+    t0 = time.monotonic()
+    outcome = "failed"
+    try:
+        with st.tracer.start_as_current_span("worker.process_event", context=ctx) as span:
+            span.set_attribute("doc.key", str(event.get("key")))
+            span.set_attribute("doc.etag", str(event.get("etag")))
+            try:
+                outcome = _process(event, conn, storage, cfg, embed_fn, st)
+            except Exception as exc:
+                log.error("processing %s failed: %s", event.get("key"), exc)  # carries trace_id/span_id
+                raise
+            span.set_attribute("outcome", outcome)
+            return outcome
+    finally:
+        st.processed.add(1, {"outcome": outcome})
+        st.doc_duration.record(time.monotonic() - t0, {"outcome": outcome})
+
+
+def _process(event, conn, storage, cfg, embed_fn, st) -> str:
     embed_fn = embed_fn or embed
     key, etag, bucket = event["key"], str(event["etag"]), event["bucket"]
     if db.is_ready(conn, key, etag):
@@ -48,11 +72,20 @@ def process_event(event: dict, conn, storage, cfg: Config, embed_fn=None) -> str
         return "skipped"
     db.set_processing(conn, key, etag)
     try:
-        data = download(storage, bucket, key)
-        pages = extract_pages(key, data)
-        chunks = chunk_pages(pages, cfg.chunk_size, cfg.chunk_overlap)
-        embs = embed_fn([c for c, _ in chunks], cfg.ollama_url, cfg.embed_model) if chunks else []
-        db.replace_chunks(conn, key, chunks, embs)
+        with st.tracer.start_as_current_span("worker.download"):
+            data = download(storage, bucket, key)
+        with st.tracer.start_as_current_span("worker.parse") as sp:
+            pages = extract_pages(key, data)
+            sp.set_attribute("parse.pages", len(pages))
+        with st.tracer.start_as_current_span("worker.chunk") as sp:
+            chunks = chunk_pages(pages, cfg.chunk_size, cfg.chunk_overlap)
+            sp.set_attribute("chunk.count", len(chunks))
+        with st.tracer.start_as_current_span("worker.embed") as sp:
+            sp.set_attribute("embed.batch_size", len(chunks))
+            embs = embed_fn([c for c, _ in chunks], cfg.ollama_url, cfg.embed_model) if chunks else []
+        with st.tracer.start_as_current_span("worker.store"):
+            db.replace_chunks(conn, key, chunks, embs)
+        st.chunks.add(len(chunks))
     except Exception:
         db.set_failed(conn, key, etag)
         raise
@@ -73,8 +106,10 @@ def handle_raw(raw: str, conn, storage, r, cfg: Config) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    telemetry.setup()  # also configures the root logger (JSON to stdout)
     cfg = Config()
+    if os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        telemetry.register_queue_gauges(cfg.redis_url, cfg.event_queue, cfg.dead_queue)
     # redis-py >= 8 defaults to a 5s socket timeout, which races with BRPOP(timeout=5) and
     # can drop a popped event. Keep the socket timeout well above the BRPOP wait.
     r = redis.Redis.from_url(cfg.redis_url, decode_responses=True, socket_timeout=30)
