@@ -10,3 +10,4 @@ venv/
 .DS_Store
 eval/results/
 .claude/
+docker-compose.override.yml
